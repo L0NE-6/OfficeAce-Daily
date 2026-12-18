@@ -1,5 +1,10 @@
 # 更新日志
 
+## v1.3.0（2026-12-18）
+
+- 任务中心：新增「免费开通个人体验版」一次性任务——订阅 `skus` 明确缺失/过期 `officeace.personal.package.trial` 时，经 SDK-HMAC-SHA256 调 `/v1/skus/...` 取 atomic product id 并 `POST /v1/subscription/period` 下 0 元 trial 单，回读确认生效（+500 积分）。
+- trial 处理失败只附注，不改变每日奖励领取结论；新增离线测试。
+
 ## v1.2.2（2026-11-12）
 
 - 领取后重新读取订阅，按活动 `current_value` 核对实际增量；claim 空列表作为“今日无新增”的明确回执。

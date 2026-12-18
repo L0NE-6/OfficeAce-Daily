@@ -6,13 +6,13 @@
 
 **果办（OfficeAce / OfficeClaw）每日奖励领取工具，内置 V11-HMAC-SHA256 签名与订阅额度回读**
 
-> 当前版本：**v1.2.2**（2026-11-13） · 认证方式：临时 AK / SK / STS / project_id
+> 当前版本：**v1.3.0**（2026-12-18） · 认证方式：临时 AK / SK / STS / project_id
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 V11 签名 · 每日奖励 · 订阅回读 · 多账号 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.2.2-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.2" />
+<img src="https://img.shields.io/badge/Version-v1.3.0-2ea44f?style=for-the-badge&logo=github" alt="Version v1.3.0" />
 <img src="https://img.shields.io/github/stars/L0NE-6/OfficeAce-Daily?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -389,11 +389,11 @@ python -m py_compile officeace_daily.py officeace_get_token.py
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.2.2`。发布前确认签名契约、回读测试、README 变量表与 Actions Secrets 同步。
+当前标签为 `v1.3.0`。发布前确认签名契约、回读测试、README 变量表与 Actions Secrets 同步。
 
 ### 📦 版本与发布
 
-- 当前发布版：`v1.2.2`（2026-11-12，订阅前后真实增量回读）。
+- 当前发布版：`v1.3.0`（2026-12-18，订阅前后真实增量回读）。
 - 历史版本保留在 [Releases](https://github.com/L0NE-6/OfficeAce-Daily/releases)。
 - 更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -440,3 +440,14 @@ python -m py_compile officeace_daily.py officeace_get_token.py
 <a href="https://star-history.com/#L0NE-6/OfficeAce-Daily&Date">
   <img src="https://api.star-history.com/svg?repos=L0NE-6/OfficeAce-Daily&type=Date" alt="OfficeAce-Daily Star History" />
 </a>
+
+---
+
+## 任务中心（v1.3.0）
+
+每日奖励领取后继续做「免费开通个人体验版」一次性任务（best-effort，失败只附注）：
+
+- 仅当订阅 `skus` 读数明确缺失 / 过期 `officeace.personal.package.trial` 时尝试
+- `GET {CLAW_BASE}/v1/skus/officeace.personal.package.trial?is_query_sales_cycle=true&is_query_resource_rating=false`（SDK-HMAC-SHA256）取 atomic product id
+- `POST {CLAW_BASE}/v1/subscription/period`（SDK-HMAC-SHA256，`auto_pay:1`，MONTH×1）下 0 元 trial 单
+- 回读 `/v1/subscription` 确认 trial SKU 生效（+500 积分）

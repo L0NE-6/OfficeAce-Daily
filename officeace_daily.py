@@ -41,6 +41,10 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_REGION = "cn-southwest-2"
+CLAW_BASE = "https://agentarts.cn-southwest-2.myhuaweicloud.com"
+TRIAL_SKU_CODE = "officeace.personal.package.trial"
+SKU_QUERY_PATH = "/v1/skus/%s?is_query_sales_cycle=true&is_query_resource_rating=false"
+PERIOD_PATH = "/v1/subscription/period"
 TIMEOUT = 20
 ONLY = None
 QUERY_ONLY = False
@@ -319,6 +323,142 @@ def claim_bonus(credential, base_url):
                               body={}, extra_headers={"x-subscription-type": "v2"})
 
 
+def call_agentarts(cred, method, path, body=None, extra_headers=None):
+    """调一次 SDK-HMAC-SHA256 签名的 AgentArts 控制面接口（trial 套餐族）。"""
+    url = CLAW_BASE + path
+    headers = dict(extra_headers or {})
+    payload = b""
+    if body is not None:
+        payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json;charset=utf8"
+    signed, _ = sign(cred, method, url, headers, payload,
+                     algorithm=SDK_ALGORITHM, region=DEFAULT_REGION)
+    request = urllib.request.Request(url, data=payload if payload else None, method=method)
+    for name, value in signed.items():
+        if name.lower() == "host":
+            continue
+        request.add_header(name, value)
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            text = response.read().decode("utf-8", "replace")
+            status = response.status
+    except urllib.error.HTTPError as error:
+        status = error.code
+        text = error.read().decode("utf-8", "replace")
+    except Exception as error:
+        raise RuntimeError("请求失败：%s" % error)
+    if status in (401, 403):
+        raise RuntimeError("控制面凭据已失效（临时 AK/SK 约 2 小时过期）——请重新从客户端/控制台导入一次")
+    if status != 200:
+        raise RuntimeError("接口返回 HTTP %s：%s" % (status, " ".join(text.split())[:200]))
+    try:
+        return json.loads(text)
+    except Exception:
+        raise RuntimeError("接口响应不是合法 JSON：%s" % " ".join(text.split())[:200])
+
+
+def _parse_iso_ms(value):
+    """把 ISO 时间（带 Z / 偏移）转成毫秒时间戳；解析失败返回 None。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        iso = text.replace("Z", "+00:00")
+        from datetime import datetime, timezone
+        parsed = datetime.fromisoformat(iso)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp() * 1000)
+    except Exception:
+        return None
+
+
+def trial_sku_state(subscription, now=None):
+    """体验版 SKU 状态：active / missing / expired / unknown（无 skus 读数）。"""
+    if not isinstance(subscription, dict) or not isinstance(subscription.get("skus"), list):
+        return "unknown"
+    current_ms = int((time.time() if now is None else float(now)) * 1000)
+    for sku in subscription.get("skus") or []:
+        if not isinstance(sku, dict) or sku.get("sku_code") != TRIAL_SKU_CODE:
+            continue
+        expired = sku.get("expired_time") or sku.get("expiredTime")
+        if not expired:
+            return "active"
+        parsed = _parse_iso_ms(expired)
+        if parsed is not None and parsed <= current_ms:
+            return "expired"
+        return "active"
+    return "missing"
+
+
+def trial_order_body(atomic_product_id):
+    return {
+        "service_type": "hws.service.type.agentarts",
+        "subscribe_period_type": 2,
+        "subscribe_period_value": 1,
+        "auto_renewal": 0,
+        "auto_pay": 1,
+        "subscribe_sku_info": {
+            "subscribe_quantity": 1,
+            "subscribe_sku_code": TRIAL_SKU_CODE,
+            "subscribe_sub_product_code": "hws.resource.type.agentarts.platform",
+            "subscribe_atomic_product_id": atomic_product_id,
+        },
+        "agreement_list": [
+            {
+                "agree_declaration": 1,
+                "version": "1.0",
+                "privacy_statement": "/declaration/agentarts.html",
+            }
+        ],
+    }
+
+
+def resolve_trial_atomic_product_id(cred):
+    data = call_agentarts(cred, "GET", SKU_QUERY_PATH % TRIAL_SKU_CODE)
+    cycles = data.get("product_sales_cycles") if isinstance(data, dict) else None
+    if isinstance(cycles, list) and cycles and isinstance(cycles[0], dict):
+        return str(cycles[0].get("id") or "").strip()
+    return ""
+
+
+def claim_trial_package(cred):
+    """免费开通个人体验版（0 元 trial 套餐，500 积分 + 200 联网搜索 / 30 天）。"""
+    if not cred.project_id:
+        return {"ok": False, "detail": "缺少 project_id"}
+    try:
+        atomic = resolve_trial_atomic_product_id(cred)
+    except Exception as error:
+        return {"ok": False, "detail": "trial SKU 查询失败：%s" % error}
+    if not atomic:
+        return {"ok": False, "detail": "trial SKU 未返回 atomic product id"}
+    try:
+        data = call_agentarts(cred, "POST", PERIOD_PATH,
+                              body=trial_order_body(atomic))
+    except Exception as error:
+        return {"ok": False, "detail": "trial 下单失败：%s" % error}
+    order_id = data.get("order_id") if isinstance(data, dict) else None
+    return {"ok": True, "detail": "已下单", "order_id": order_id}
+
+
+def _trial_task(cred, account, subscription):
+    """领取『免费开通个人体验版』任务；无法确认 SKU 状态时跳过。"""
+    state = trial_sku_state(subscription)
+    if state not in ("missing", "expired"):
+        return ""
+    result = claim_trial_package(cred)
+    if not result.get("ok"):
+        return "；免费体验版未开通：%s" % result.get("detail")
+    try:
+        time.sleep(3)
+        latest = fetch_subscription(cred, account["base"])
+    except Exception:
+        return "；免费体验版已下单，套餐到账待确认"
+    if trial_sku_state(latest) == "active":
+        return "；免费体验版已开通（+500 积分）"
+    return "；免费体验版已下单，套餐到账待确认"
+
+
 def bonuses_of(subscription):
     items = subscription.get("bonus_skus")
     if not isinstance(items, list):
@@ -459,12 +599,14 @@ def checkin(account):
 
     gained = claimed_delta(before, after)
     if gained > 0:
-        return True, "领取成功：+%s 积分（奖励额度合计 %s）" % (
+        message = "领取成功：+%s 积分（奖励额度合计 %s）" % (
             int(gained), int(quota_sum(after)))
-    if claim_reports_no_new_bonus(claim):
-        return True, "已领取或今日无可领奖励（订阅回读无新增，奖励额度合计 %s）" % (
+    elif claim_reports_no_new_bonus(claim):
+        message = "已领取或今日无可领奖励（订阅回读无新增，奖励额度合计 %s）" % (
             int(quota_sum(after)))
-    return False, "领取回执含奖励条目，但订阅前后未确认新增积分"
+    else:
+        return False, "领取回执含奖励条目，但订阅前后未确认新增积分"
+    return True, message + _trial_task(credential, account, after)
 
 
 def main():
